@@ -1,4 +1,5 @@
 import { CallEvent, Contact } from '../types';
+import { escapeHtml } from '../utils/safeText';
 
 export function createCallHistory(
   events: CallEvent[],
@@ -141,7 +142,7 @@ export function createCallHistory(
           <div style="min-width: 0; flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span style="font-weight: 600; font-size: 14px; color: ${isMissed ? '#fca5a5' : '#fff'};">
-                ${event.contactName}
+                ${escapeHtml(event.contactName)}
               </span>
               <span style="font-size: 11px; color: ${iconColor};">
                 ${typeLabel}
@@ -150,7 +151,7 @@ export function createCallHistory(
             <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #777; margin-top: 3px; flex-wrap: wrap;">
               <span>${dayStr} at ${dateStr}</span>
               ${event.duration > 0 ? `<span>• Duration: ${formatDuration(event.duration)}</span>` : ''}
-              ${event.addressUsed ? `<span class="font-mono" style="color: #6ee7b7; font-size: 11px;">${event.addressUsed}</span>` : ''}
+              ${event.addressUsed ? `<span class="font-mono" style="color: #6ee7b7; font-size: 11px;">${escapeHtml(event.addressUsed)}</span>` : ''}
             </div>
           </div>
         </div>

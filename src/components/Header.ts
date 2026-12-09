@@ -1,4 +1,5 @@
 import { AppSettings } from '../types';
+import { escapeHtml } from '../utils/safeText';
 
 export function createHeader(
   settings: AppSettings,
@@ -42,7 +43,7 @@ export function createHeader(
         </div>
         <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
           <span id="relay-status-dot" style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 6px #f59e0b; transition: background 0.3s, box-shadow 0.3s;"></span>
-          <span id="header-node-status">${settings.userName} • ${settings.publicKey.slice(0, 8)}…</span>
+          <span id="header-node-status">${escapeHtml(settings.userName)} • ${escapeHtml(String(settings.publicKey).slice(0, 8))}…</span>
         </div>
       </div>
     </div>

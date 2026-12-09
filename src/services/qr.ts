@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { Contact } from '../types';
 import { isValidPublicKey, isValidName } from './crypto';
+import { cleanDisplayName } from '../utils/safeText';
 
 export interface ScannedContactResult {
   valid: boolean;
@@ -68,8 +69,15 @@ export function parseContactPayload(rawText: string): ScannedContactResult {
       ? data.addresses.map((a: any) => String(a).trim()).filter(Boolean)
       : [];
 
+    // Second layer of defence: strip markup and control characters from the
+    // name before it is saved as a contact (same rules as PR #3's announce cleaner).
+    const name = cleanDisplayName(data.name);
+    if (!name) {
+      return { valid: false, error: 'Invalid contact name in QR data', rawText };
+    }
+
     const contact: Contact = {
-      name: data.name,
+      name,
       publicKey: data.public_key.toLowerCase(),
       addresses,
       state: 'online',

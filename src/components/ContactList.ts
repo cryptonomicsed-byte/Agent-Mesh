@@ -1,5 +1,6 @@
 import { Contact } from '../types';
 import { formatFingerprint } from '../services/crypto';
+import { escapeHtml } from '../utils/safeText';
 
 export function createContactList(
   contacts: Contact[],
@@ -120,7 +121,7 @@ export function createContactList(
               display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; color: #fff;
               box-shadow: 0 2px 8px rgba(0,0,0,0.4);
             ">
-              ${contact.name.slice(0, 1).toUpperCase()}
+              ${escapeHtml(contact.name.slice(0, 1).toUpperCase())}
             </div>
             <span style="
               position: absolute; bottom: 0; right: 0; width: 12px; height: 12px; border-radius: 50%;
@@ -132,7 +133,7 @@ export function createContactList(
           <div style="min-width: 0; flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span style="font-weight: 600; font-size: 15px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                ${contact.name}
+                ${escapeHtml(contact.name)}
               </span>
               <span style="font-size: 11px; padding: 1px 6px; border-radius: 4px; background: ${stateColor}20; color: ${stateColor}; border: 1px solid ${stateColor}40;">
                 ${stateText}
@@ -142,11 +143,11 @@ export function createContactList(
             <!-- Addresses & Fingerprint -->
             <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: #888; flex-wrap: wrap;">
               <span class="font-mono" style="color: #6ee7b7; background: #064e3b30; padding: 1px 6px; border-radius: 4px; border: 1px solid #064e3b60;">
-                ${contact.addresses[0] || 'No IP configured'}
+                ${escapeHtml(contact.addresses[0] || 'No IP configured')}
               </span>
               ${contact.addresses.length > 1 ? `<span style="font-size: 11px; color: #888;">+${contact.addresses.length - 1} more</span>` : ''}
-              <span class="font-mono" style="font-size: 11px; color: #666;" title="Identity Fingerprint: ${formatFingerprint(contact.publicKey)}">
-                FP: ${contact.publicKey.slice(0, 8)}…
+              <span class="font-mono" style="font-size: 11px; color: #666;" title="Identity Fingerprint: ${escapeHtml(formatFingerprint(contact.publicKey))}">
+                FP: ${escapeHtml(String(contact.publicKey).slice(0, 8))}…
               </span>
             </div>
           </div>
