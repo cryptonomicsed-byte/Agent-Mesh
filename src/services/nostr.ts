@@ -26,7 +26,17 @@ export interface SignalPayload {
   sdp?: string;
   candidate?: RTCIceCandidateInit;
   reason?: string;
+  /**
+   * Set on an offer that REPLACES an existing call: the caller gave up on the
+   * old call's media path and is re-calling with a fresh call_id. A peer that
+   * understands it (Agent-Mesh) swaps calls without ringing; a peer that does
+   * not (agent-voice) ignores the field and treats the offer as a new call.
+   */
+  replaces?: string;
 }
+
+/** 'sent' = written to the relay socket now. 'queued' = socket was down; it will go out on reconnect. */
+export type SendResult = 'sent' | 'queued';
 
 export interface IncomingSignal {
   signal: SignalPayload;
@@ -251,18 +261,29 @@ export class NostrRelay {
    * other mid-call signals) generated during a relay drop from being
    * silently lost instead of just delayed.
    */
-  sendSignal(recipientPk: PubKeyHex, signal: SignalPayload): boolean {
+  sendSignal(recipientPk: PubKeyHex, signal: SignalPayload): SendResult {
     if (this.isConnected) {
       try {
         const event = buildSignalEvent(this.ourSk, recipientPk, JSON.stringify(signal));
         this.ws!.send(JSON.stringify(['EVENT', event]));
-        return true;
+        return 'sent';
       } catch (err) {
         console.warn('[NostrRelay] send failed, queueing for retry:', err);
       }
     }
     this._enqueueOutbox(recipientPk, signal);
-    return false;
+    return 'queued';
+  }
+
+  /**
+   * Remove every still-queued signal that belongs to this call and return
+   * them. Used when a call ends so an offer that never left the outbox is not
+   * delivered later as a ghost call.
+   */
+  dropQueuedForCall(callId: string): SignalPayload[] {
+    const dropped = this.pendingOutbox.filter(i => i.signal.call_id === callId).map(i => i.signal);
+    this.pendingOutbox = this.pendingOutbox.filter(i => i.signal.call_id !== callId);
+    return dropped;
   }
 
   private _enqueueOutbox(recipientPk: PubKeyHex, signal: SignalPayload): void {

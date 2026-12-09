@@ -49,6 +49,9 @@ class CallManager {
   private iceRestartAttempts = 0;
   private readonly ICE_RESTART_MAX_ATTEMPTS = 3;
   private iceDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** After a re-call offer: fires if the new media path is not up in time. */
+  private recallTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly RECALL_CONNECT_TIMEOUT_MS = 20_000;
 
   // ── listeners ──────────────────────────────────────────────────────────
   private stateListeners: Set<CallStateListener> = new Set();
@@ -304,11 +307,22 @@ class CallManager {
   }
 
   /**
-   * Recover from a failed/disconnected ICE path without tearing down the
-   * call: create a new offer with iceRestart:true, apply it locally, and
-   * re-signal it to the peer over Nostr using the same call_id. The peer's
-   * _onIncomingSignal recognizes the matching call_id as a renegotiation
-   * (not a new incoming call) and answers it, completing the restart.
+   * Recover from a failed/disconnected ICE path without ending the call.
+   *
+   * What the peer supports decides how:
+   *  - We are the CALLER (outgoing): the peer may be agent-voice. agent-voice
+   *    builds a brand-new RTCPeerConnection for EVERY offer it receives and
+   *    files it under the offer's call_id (agent-voice src/agent_voice/
+   *    endpoint.py:193-194 and :220-221). An ICE-restart offer that reuses the
+   *    call_id would replace the live peer connection in its table, orphan the
+   *    old one, and let the old one's later "closed" event tear down the new
+   *    call (endpoint.py:294-299 -> _close_call). So we do a full re-call:
+   *    new call_id, new peer connection, same local media, and we hang the old
+   *    call_id up. See _recallAfterIceFailure.
+   *  - We are the CALLEE (incoming): our peer is a caller (agent-voice only
+   *    receives calls, endpoint.py:199), so the in-place ICE restart on the
+   *    same call_id is still used here, and _handleRenegotiationOffer on the
+   *    other side answers it.
    */
   private async _attemptIceRestart(): Promise<void> {
     if (!this.pc || this.isSimulated || !this.activeCallId) return;
@@ -323,24 +337,26 @@ class CallManager {
 
     this.iceRestartInProgress = true;
     this.iceRestartAttempts++;
-    console.info(`[CallManager] attempting ICE restart (#${this.iceRestartAttempts})`);
+    console.info(`[CallManager] attempting ${this.isIncoming ? 'ICE restart' : 'full re-call'} (#${this.iceRestartAttempts})`);
 
     try {
+      if (!this.isIncoming) {
+        await this._recallAfterIceFailure();
+        return;
+      }
       const offer = await this.pc.createOffer({ iceRestart: true });
       await this.pc.setLocalDescription(offer);
 
-      const peerPk = this.isIncoming ? this.pendingCallerPk : this.currentContact?.publicKey;
+      const peerPk = this.pendingCallerPk;
       if (peerPk && this.relay) {
         const sent = this.relay.sendSignal(peerPk, {
           type: 'offer',
           call_id: this.activeCallId,
           sdp: offer.sdp!,
         });
-        if (!sent) {
-          // Relay socket was down when we tried to re-signal. NostrRelay
-          // queues the signal internally and flushes it automatically once
-          // the relay reconnects, so the restart offer isn't lost — it's
-          // just delayed until the transport comes back.
+        if (sent === 'queued') {
+          // Relay socket was down. NostrRelay holds the signal and sends it
+          // after it reconnects, so the restart offer is delayed, not lost.
           console.warn('[CallManager] ICE restart offer queued (relay disconnected); will send on reconnect');
         }
       } else {
@@ -348,8 +364,83 @@ class CallManager {
       }
     } catch (err) {
       console.warn('[CallManager] ICE restart offer failed:', err);
+      // A failed re-call leaves no working media path: end rather than hang.
+      if (!this.isIncoming) this.endCall('outgoing_error');
     } finally {
       this.iceRestartInProgress = false;
+    }
+  }
+
+  /**
+   * Caller-side recovery: replace the call with a fresh one. Same contact,
+   * same microphone/camera stream, NEW call_id and NEW peer connection.
+   * Order matters: the new offer goes out first, then the old call_id gets a
+   * hangup with reason 'replaced'. Agent-Mesh peers swap calls on the offer
+   * and ignore a 'replaced' hangup; agent-voice closes the old call on the
+   * hangup (endpoint.py:195-196) and answers the offer as a new call.
+   * Side effect with agent-voice: it greets again on the new call.
+   */
+  private async _recallAfterIceFailure(): Promise<void> {
+    const oldId = this.activeCallId;
+    const peerPk = this.currentContact?.publicKey;
+    const stream = this.localStream;
+    if (!oldId || !peerPk || !this.relay || !stream) {
+      console.warn('[CallManager] re-call: missing peer, relay or local media; ending call');
+      this.endCall('outgoing_error');
+      return;
+    }
+
+    this._closePeerConnection(true);          // old media path only; keeps the attempt count
+    const newId = randomHex(16);
+    this.activeCallId = newId;
+    const pc = await this._buildPeerConnection();
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+
+    const result = this.relay.sendSignal(peerPk, { type: 'offer', call_id: newId, sdp: offer.sdp!, replaces: oldId });
+    this.relay.sendSignal(peerPk, { type: 'hangup', call_id: oldId, reason: 'replaced' });
+    const extraRelays = (this.currentContact?.relays ?? []).filter(r => r !== this.currentRelayUrl);
+    if (extraRelays.length) {
+      const sk = hexToBytes(storage.getSettings().privateKey);
+      sendToRelays(extraRelays, sk, peerPk, { type: 'offer', call_id: newId, sdp: offer.sdp!, replaces: oldId });
+    }
+    if (result === 'queued') {
+      console.warn('[CallManager] re-call offer queued (relay disconnected); will send on reconnect');
+    }
+
+    // If the new path is not up in time, count it as another attempt (or end the call).
+    if (this.recallTimer) clearTimeout(this.recallTimer);
+    this.recallTimer = setTimeout(() => {
+      this.recallTimer = null;
+      const ice = this.pc?.iceConnectionState;
+      if (this.pc === pc && ice !== 'connected' && ice !== 'completed') {
+        void this._attemptIceRestart();
+      }
+    }, this.RECALL_CONNECT_TIMEOUT_MS);
+  }
+
+  /**
+   * Callee side of a re-call: the caller's offer carries replaces=<our
+   * current call_id>. Swap to the new call_id and a new peer connection
+   * (keeping our local media) and answer. No ringing.
+   */
+  private async _handleReplacementOffer(signal: SignalPayload, senderPk: string): Promise<void> {
+    const stream = this.localStream;
+    if (!signal.sdp || !stream || !this.relay) return;
+    try {
+      this._closePeerConnection(true);
+      this.activeCallId = signal.call_id;
+      this.pendingCallerPk = senderPk;
+      const pc = await this._buildPeerConnection();
+      await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: signal.sdp }));
+      stream.getTracks().forEach(t => pc.addTrack(t, stream));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      this.relay.sendSignal(senderPk, { type: 'answer', call_id: signal.call_id, sdp: answer.sdp! });
+    } catch (err) {
+      console.warn('[CallManager] answering re-call failed:', err);
+      this.endCall('incoming_error');
     }
   }
 
@@ -371,7 +462,7 @@ class CallManager {
           call_id: this.activeCallId,
           sdp: answer.sdp!,
         });
-        if (!sent) {
+        if (sent === 'queued') {
           console.warn('[CallManager] ICE restart answer queued (relay disconnected); will send on reconnect');
         }
       }
@@ -380,10 +471,12 @@ class CallManager {
     }
   }
 
-  private _closePeerConnection(): void {
+  /** keepRestartCount: true when swapping to a replacement call mid-recovery, so the attempt limit still applies. */
+  private _closePeerConnection(keepRestartCount = false): void {
     if (this.iceDisconnectTimer) { clearTimeout(this.iceDisconnectTimer); this.iceDisconnectTimer = null; }
+    if (this.recallTimer) { clearTimeout(this.recallTimer); this.recallTimer = null; }
     this.iceRestartInProgress = false;
-    this.iceRestartAttempts = 0;
+    if (!keepRestartCount) this.iceRestartAttempts = 0;
     if (this.pc) {
       this.pc.onicecandidate = null;
       this.pc.ontrack = null;
@@ -398,6 +491,18 @@ class CallManager {
 
   private _onIncomingSignal(signal: SignalPayload, senderPk: string): void {
     if (signal.type === 'offer') {
+      // Re-call: the caller replaced the call with a new call_id (see
+      // _recallAfterIceFailure). Only accepted from our current peer.
+      if (
+        signal.replaces && signal.replaces === this.activeCallId &&
+        this.currentState === 'connected' && this.isIncoming && !this.isSimulated
+      ) {
+        if (this.pendingCallerPk && senderPk.toLowerCase() === this.pendingCallerPk.toLowerCase()) {
+          void this._handleReplacementOffer(signal, senderPk);
+        }
+        return;
+      }
+
       // Mid-call renegotiation: the peer is performing an ICE restart on an
       // already-active call (same call_id). Must NOT be treated as a new
       // incoming call / routed into the 'ringing' flow — answer it in place.
@@ -460,6 +565,9 @@ class CallManager {
     }
 
     if (signal.type === 'hangup') {
+      // 'replaced' = the caller is swapping this call for a new one; the new
+      // offer carries the call. Do not end the call here.
+      if (signal.reason === 'replaced') return;
       this._hangupReceived();
     }
   }
@@ -517,10 +625,12 @@ class CallManager {
         const sk = hexToBytes(storage.getSettings().privateKey);
         sendToRelays(contactRelays, sk, contact.publicKey, offerSignal);
       }
-      if (!sent && !contactRelays.length) {
-        this._showCallError('Could not reach relay. Check your connection.');
-        this.endCall('outgoing_error');
-        return;
+      if (sent === 'queued') {
+        // Not a failure: the relay socket dropped just now, so NostrRelay is
+        // holding the offer and sends it when the socket is back. The 60 s
+        // no-answer timer below still ends the call if it never gets through,
+        // and endCall() removes the queued offer so it is not delivered late.
+        console.warn('[CallManager] call offer queued (relay disconnected); will send on reconnect');
       }
 
       this.currentState = 'ringing';
@@ -591,7 +701,12 @@ class CallManager {
     if (!this.isSimulated && this.activeCallId) {
       const peerPk = this.isIncoming ? this.pendingCallerPk : this.currentContact?.publicKey;
       if (peerPk && this.relay) {
-        this.relay.sendSignal(peerPk, { type: 'hangup', call_id: this.activeCallId, reason: 'bye' });
+        // Pull back anything for this call still waiting in the outbox. If the
+        // offer never left, the peer never saw the call, so no hangup either.
+        const dropped = this.relay.dropQueuedForCall(this.activeCallId);
+        if (!dropped.some(sg => sg.type === 'offer')) {
+          this.relay.sendSignal(peerPk, { type: 'hangup', call_id: this.activeCallId, reason: 'bye' });
+        }
       }
     }
 
