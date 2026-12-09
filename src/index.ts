@@ -298,7 +298,7 @@ function launchMain(root: HTMLElement, sessionKey: string) {
 }
 
 // Toast notification helper
-function showToast(message: string): void {
+function showToast(message: string, durationMs = 2600): void {
   const existing = document.getElementById('meshenger-toast');
   if (existing) existing.remove();
 
@@ -328,10 +328,16 @@ function showToast(message: string): void {
     <span>${message}</span>
   `;
   document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 2600);
+  setTimeout(() => toast.remove(), durationMs);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   // The identity key is decrypted from the vault before anything reads settings.
-  void storage.unlock().then(initApp);
+  void storage.unlock().then(() => {
+    initApp();
+    // If the key vault was wiped, a new identity was created. Say so, loudly.
+    if (storage.consumeIdentityResetNotice()) {
+      showToast('Warning: your saved identity key was lost, so a NEW identity was created. Contacts using your old address will not reach you. Share your new QR code.', 15000);
+    }
+  });
 });

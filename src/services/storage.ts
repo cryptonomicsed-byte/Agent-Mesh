@@ -43,6 +43,19 @@ class StorageService {
   /** The identity secret key, held in memory once unlock() has run. */
   private privateKey: string | null = null;
   private useVault = false;
+  private identityResetPending = false;
+
+  /**
+   * True once, right after the vault was found empty while settings still
+   * existed, which means the old identity key is gone and a NEW identity was
+   * created. The UI should tell the user (contacts who know the old address
+   * will no longer reach them). Reading this clears it.
+   */
+  consumeIdentityResetNotice(): boolean {
+    const pending = this.identityResetPending;
+    this.identityResetPending = false;
+    return pending;
+  }
 
   /**
    * Load the identity key from the encrypted vault. Call once before anything
@@ -87,6 +100,8 @@ class StorageService {
       const stored = JSON.parse(raw) as AppSettings;
       if (this.useVault) {
         if (!this.privateKey) {            // vault was wiped: this identity is gone, mint a new one
+          this.identityResetPending = true;   // never do this silently: the UI must warn the user
+          console.warn('[storage] identity key missing from vault; created a NEW identity');
           this.privateKey = generateIdentityKeyPairSync().privateKey;
           void savePrivateKey(this.privateKey).catch(e => console.warn('[storage] vault write failed', e));
         }

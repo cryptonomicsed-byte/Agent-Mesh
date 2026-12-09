@@ -46,4 +46,25 @@ describe('identity key storage', () => {
     expect(s.getSettings().privateKey).toBe(legacy);
     expect(s.getSettings().userName).toBe('Old');
   });
+  it('warns (once) when the vault was wiped but settings remain, instead of silently swapping identity', async () => {
+    const first = await freshStorage();
+    await first.unlock();
+    const a = first.getSettings();
+    await new Promise(r => setTimeout(r, 50));
+    expect(first.consumeIdentityResetNotice()).toBe(false);   // normal start: no warning
+
+    // Wipe only the vault (e.g. "clear site data" for IndexedDB, or browser eviction).
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase('agent-mesh-vault');
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+
+    const second = await freshStorage();
+    await second.unlock();
+    const b = second.getSettings();
+    expect(b.privateKey).not.toBe(a.privateKey);              // a new identity really was made
+    expect(second.consumeIdentityResetNotice()).toBe(true);   // and the UI is told
+    expect(second.consumeIdentityResetNotice()).toBe(false);  // only once
+  });
 });
