@@ -143,10 +143,13 @@ class CallManager {
       box-shadow: 0 8px 30px rgba(0,0,0,0.6); z-index: 2000;
       display: flex; align-items: center; gap: 10px; max-width: 90vw;
     `;
-    toast.innerHTML = `
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-      <span>${message}</span>
-    `;
+    // Icon is a fixed SVG string; the message is set as text, never parsed as HTML.
+    const icon = document.createElement('span');
+    icon.style.cssText = 'display: flex; flex-shrink: 0;';
+    icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
+    const text = document.createElement('span');
+    text.textContent = message;
+    toast.append(icon, text);
     document.body.appendChild(toast);
     setTimeout(() => toast.remove(), 5000);
   }

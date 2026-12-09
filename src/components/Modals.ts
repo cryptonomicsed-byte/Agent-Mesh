@@ -1,6 +1,7 @@
 import { Contact, AppSettings } from '../types';
 import { renderQRToCanvas, scanCanvasForQR, scanImageFileForQR, parseContactPayload } from '../services/qr';
-import { formatFingerprint, generateIdentityKeyPairSync, derivePublicKey } from '../services/crypto';
+import { formatFingerprint, generateIdentityKeyPairSync, derivePublicKey, generateRandomKey } from '../services/crypto';
+import { escapeHtml } from '../utils/safeText';
 import { nip19 } from 'nostr-tools';
 import { storage } from '../services/storage';
 import { audioSynth } from '../services/audioSynthesizer';
@@ -24,7 +25,7 @@ function createModalWrapper(title: string, onClose: () => void): { backdrop: HTM
     padding: 16px 20px; border-bottom: 1px solid #2d2d2d; display: flex; align-items: center; justify-content: space-between;
   `;
   header.innerHTML = `
-    <h3 style="font-size: 17px; font-weight: 700; color: #fff; margin: 0;">${title}</h3>
+    <h3 style="font-size: 17px; font-weight: 700; color: #fff; margin: 0;">${escapeHtml(title)}</h3>
     <button id="btn-modal-close" style="padding: 6px; border-radius: 8px; color: #888; cursor: pointer;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
     </button>
@@ -81,7 +82,7 @@ export function showMyQRModal(settings: AppSettings, onSaveAddresses: () => void
   details.innerHTML = `
     <div style="background: #141414; padding: 12px; border-radius: 10px; border: 1px solid #282828;">
       <div style="font-size: 12px; color: #888; margin-bottom: 2px;">Identity Name</div>
-      <div style="font-size: 14px; font-weight: 600; color: #fff;">${settings.userName}</div>
+      <div style="font-size: 14px; font-weight: 600; color: #fff;">${escapeHtml(settings.userName)}</div>
       <div style="font-size: 12px; color: #888; margin-top: 8px; margin-bottom: 2px;">Public Key (Fingerprint)</div>
       <div class="font-mono" style="font-size: 11px; color: #4ade80; word-break: break-all;">${formatFingerprint(settings.publicKey)}</div>
     </div>
@@ -93,8 +94,8 @@ export function showMyQRModal(settings: AppSettings, onSaveAddresses: () => void
           .map(
             (addr) => `
           <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #ddd; cursor: pointer;">
-            <input type="checkbox" value="${addr}" ${settings.activeAddresses.includes(addr) ? 'checked' : ''} style="cursor: pointer;" />
-            <span class="font-mono">${addr}</span>
+            <input type="checkbox" value="${escapeHtml(addr)}" ${settings.activeAddresses.includes(addr) ? 'checked' : ''} style="cursor: pointer;" />
+            <span class="font-mono">${escapeHtml(addr)}</span>
           </label>
         `
           )
@@ -411,7 +412,7 @@ export function showSettingsModal(settings: AppSettings, onUpdated: () => void):
   content.innerHTML = `
     <div>
       <label style="display: block; font-size: 13px; font-weight: 600; color: #ccc; margin-bottom: 6px;">Your Display Name</label>
-      <input id="settings-name" type="text" value="${settings.userName}" style="width: 100%;" />
+      <input id="settings-name" type="text" style="width: 100%;" />
     </div>
 
     <div style="background: #151515; border: 1px solid #292929; border-radius: 10px; padding: 12px;">
@@ -446,19 +447,19 @@ export function showSettingsModal(settings: AppSettings, onUpdated: () => void):
 
     <div>
       <label style="display: block; font-size: 13px; font-weight: 600; color: #ccc; margin-bottom: 6px;">Nostr Signalling Relays</label>
-      <textarea id="settings-relays" rows="2" style="width: 100%; font-family: monospace; font-size: 12px;">${(settings.nostrRelays || []).join('\n')}</textarea>
+      <textarea id="settings-relays" rows="2" style="width: 100%; font-family: monospace; font-size: 12px;"></textarea>
       <div style="font-size: 11px; color: #666; margin-top: 3px;">One relay URL per line (wss://…)</div>
     </div>
 
     <div>
       <label style="display: block; font-size: 13px; font-weight: 600; color: #ccc; margin-bottom: 6px;">TURN Credentials URL</label>
-      <input id="settings-turn-url" type="text" value="${settings.turnCredsUrl || ''}" placeholder="https://…/turn-creds" style="width: 100%; font-family: monospace; font-size: 12px;" />
+      <input id="settings-turn-url" type="text" placeholder="https://…/turn-creds" style="width: 100%; font-family: monospace; font-size: 12px;" />
       <div style="font-size: 11px; color: #666; margin-top: 3px;">Leave blank to skip TURN (LAN-only mode)</div>
     </div>
 
     <div>
       <label style="display: block; font-size: 13px; font-weight: 600; color: #ccc; margin-bottom: 6px;">Signalling Listen Port</label>
-      <input id="settings-port" type="number" value="${settings.listenPort}" style="width: 100%;" />
+      <input id="settings-port" type="number" style="width: 100%;" />
     </div>
 
     <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 0;">
@@ -474,7 +475,7 @@ export function showSettingsModal(settings: AppSettings, onUpdated: () => void):
         <label style="font-size: 13px; font-weight: 600; color: #ccc;">Ringtone Volume</label>
         <button id="btn-test-sound" style="font-size: 11px; color: #22c55e; cursor: pointer;">Test Ringtone</button>
       </div>
-      <input id="settings-volume" type="range" min="0" max="1" step="0.05" value="${settings.ringtoneVolume}" style="width: 100%;" />
+      <input id="settings-volume" type="range" min="0" max="1" step="0.05" style="width: 100%;" />
     </div>
 
     <div style="height: 1px; background: #333; margin: 6px 0;"></div>
@@ -495,6 +496,14 @@ export function showSettingsModal(settings: AppSettings, onUpdated: () => void):
       Save Settings
     </button>
   `;
+
+  // Form values can come from a restored backup file: set them through DOM
+  // properties so they are never parsed as HTML.
+  (content.querySelector('#settings-name') as HTMLInputElement).value = settings.userName ?? '';
+  (content.querySelector('#settings-relays') as HTMLTextAreaElement).value = (settings.nostrRelays || []).join('\n');
+  (content.querySelector('#settings-turn-url') as HTMLInputElement).value = settings.turnCredsUrl || '';
+  (content.querySelector('#settings-port') as HTMLInputElement).value = String(settings.listenPort ?? '');
+  (content.querySelector('#settings-volume') as HTMLInputElement).value = String(settings.ringtoneVolume ?? '');
 
   // Test sound
   let isTesting = false;

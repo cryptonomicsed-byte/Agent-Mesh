@@ -1,6 +1,7 @@
 import { AppSettings } from '../types';
 import { formatFingerprint } from '../services/crypto';
 import { storage } from '../services/storage';
+import { escapeHtml } from '../utils/safeText';
 import { nip19 } from 'nostr-tools';
 
 export function showLoginScreen(
@@ -151,8 +152,4 @@ export function showLoginScreen(
   screen.querySelector('#btn-login-settings')?.addEventListener('click', onOpenSettings);
 
   return screen;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
