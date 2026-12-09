@@ -35,7 +35,7 @@
  * as a scanned QR code.
  */
 
-import { finalizeEvent, getPublicKey } from 'nostr-tools';
+import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools';
 import { NearbyPeer } from '../types';
 import { hexToBytes, SecKey, PubKeyHex } from './nostr';
 import { isValidName, isValidPublicKey, sanitizeAddresses, sanitizeRelays } from './crypto';
@@ -52,6 +52,46 @@ interface AnnouncePayload {
   relays?: string[];
 }
 
+/** How far an announce's created_at may be from our clock (either direction) before we ignore it. */
+export const ANNOUNCE_MAX_SKEW_S = 300;
+
+/**
+ * Make an untrusted display name safe to keep and show. Announce names come
+ * from strangers. We drop markup characters (< >) and control characters and
+ * collapse whitespace, so that even a part of the app that still builds HTML
+ * from a saved contact name cannot be handed a tag. Rendering code in this
+ * feature also uses textContent, so this is the second layer, not the first.
+ */
+export function cleanDisplayName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return isValidName(cleaned) ? cleaned : null;
+}
+
+/**
+ * Turn one relay event into a NearbyPeer, or null. The event must be a
+ * correctly signed kind 20121 whose pubkey is a real key: the id has to match
+ * the content and the signature has to verify, so a relay or a bystander
+ * cannot announce on someone else's key or edit an announce in transit.
+ */
+export function parseAnnounceEvent(event: Record<string, unknown>): NearbyPeer | null {
+  if (!event || event.kind !== NEARBY_ANNOUNCE_KIND) return null;
+  if (typeof event.pubkey !== 'string' || typeof event.sig !== 'string' || typeof event.id !== 'string') return null;
+  if (typeof event.content !== 'string' || typeof event.created_at !== 'number') return null;
+  if (!isValidPublicKey(event.pubkey)) return null;
+  try {
+    if (!verifyEvent(event as unknown as Parameters<typeof verifyEvent>[0])) return null;
+  } catch {
+    return null;
+  }
+  const skew = Math.abs(Math.floor(Date.now() / 1000) - event.created_at);
+  if (skew > ANNOUNCE_MAX_SKEW_S) return null;
+  return parseAnnouncePayload(event.pubkey, event.content);
+}
+
 function parseAnnouncePayload(pubkey: string, raw: string): NearbyPeer | null {
   if (!isValidPublicKey(pubkey)) return null;
   if (typeof raw !== 'string' || raw.length > 4096) return null;
@@ -63,14 +103,15 @@ function parseAnnouncePayload(pubkey: string, raw: string): NearbyPeer | null {
   }
   if (!data || typeof data !== 'object') return null;
   const d = data as Partial<AnnouncePayload>;
-  if (!isValidName(d.name as string)) return null;
+  const name = cleanDisplayName(d.name);
+  if (!name) return null;
 
   const addresses = sanitizeAddresses(d.addresses);
   const relays = sanitizeRelays(d.relays);
 
   return {
     publicKey: pubkey.toLowerCase(),
-    name: (d.name as string).trim(),
+    name,
     addresses,
     relays,
     lastSeen: Date.now(),
@@ -159,9 +200,8 @@ export class NearbyDiscoveryService {
 
   private _handleAnnounceEvent(event: Record<string, unknown>): void {
     if (event.kind !== NEARBY_ANNOUNCE_KIND) return;
-    const pubkey = event.pubkey as string;
-    if (pubkey === this.ourPk) return; // ignore our own echoed announce
-    const peer = parseAnnouncePayload(pubkey, event.content as string);
+    if (event.pubkey === this.ourPk) return; // ignore our own echoed announce
+    const peer = parseAnnounceEvent(event);   // verifies the signature; unsigned or forged events are dropped
     if (!peer) return;
     const existing = this.peers.get(peer.publicKey);
     if (existing) {

@@ -733,16 +733,26 @@ export function showNearbyDevicesModal(
         background: #1c1c1c; border: 1px solid #2b2b2b; border-radius: 12px; padding: 12px 14px;
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
       `;
-      row.innerHTML = `
-        <div style="min-width: 0;">
-          <div style="font-weight: 600; font-size: 14px; color: #fff;">${peer.name}</div>
-          <div class="font-mono" style="font-size: 11px; color: #6ee7b7;">${formatFingerprint(peer.publicKey)}</div>
-          <div style="font-size: 11px; color: #888; margin-top: 2px;">${peer.addresses.join(', ') || 'No address announced'}</div>
-        </div>
-        <button class="btn-add-peer" style="padding: 8px 14px; background: #22c55e; color: #000; font-weight: 700; border-radius: 8px; font-size: 12px; cursor: pointer; white-space: nowrap;">
-          Add Contact
-        </button>
-      `;
+      // Peer data comes from strangers on the relay: build the row with
+      // textContent, never innerHTML.
+      const info = document.createElement('div');
+      info.style.cssText = 'min-width: 0;';
+      const nameEl = document.createElement('div');
+      nameEl.style.cssText = 'font-weight: 600; font-size: 14px; color: #fff;';
+      nameEl.textContent = peer.name;
+      const fpEl = document.createElement('div');
+      fpEl.className = 'font-mono';
+      fpEl.style.cssText = 'font-size: 11px; color: #6ee7b7;';
+      fpEl.textContent = formatFingerprint(peer.publicKey);
+      const addrEl = document.createElement('div');
+      addrEl.style.cssText = 'font-size: 11px; color: #888; margin-top: 2px;';
+      addrEl.textContent = peer.addresses.join(', ') || 'No address announced';
+      info.append(nameEl, fpEl, addrEl);
+      const addBtn = document.createElement('button');
+      addBtn.className = 'btn-add-peer';
+      addBtn.style.cssText = 'padding: 8px 14px; background: #22c55e; color: #000; font-weight: 700; border-radius: 8px; font-size: 12px; cursor: pointer; white-space: nowrap;';
+      addBtn.textContent = 'Add Contact';
+      row.append(info, addBtn);
       row.querySelector('.btn-add-peer')?.addEventListener('click', () => {
         const contact: Contact = {
           name: peer.name,

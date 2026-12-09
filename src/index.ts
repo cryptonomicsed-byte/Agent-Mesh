@@ -359,10 +359,12 @@ function showToast(message: string): void {
     gap: 8px;
     animation: pulse-ring 0.3s ease-out;
   `;
-  toast.innerHTML = `
-    <span style="width: 8px; height: 8px; border-radius: 50%; background: #22c55e;"></span>
-    <span>${message}</span>
-  `;
+  // The message can contain a contact name (from a QR code or a nearby announce): text only, never HTML.
+  const dot = document.createElement('span');
+  dot.style.cssText = 'width: 8px; height: 8px; border-radius: 50%; background: #22c55e;';
+  const text = document.createElement('span');
+  text.textContent = message;
+  toast.append(dot, text);
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 2600);
 }
