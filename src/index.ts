@@ -1,3 +1,4 @@
+import { IS_DEV } from './env';
 import { storage } from './services/storage';
 import { callManager } from './services/callManager';
 import { Contact } from './types';
@@ -118,7 +119,7 @@ function launchMain(root: HTMLElement, sessionKey: string) {
         refreshData();
       }),
     onSimulateCall: () => {
-      callManager.simulateIncomingCall(contacts[0]);
+      callManager.simulateIncomingCall(contacts[0]);   // development builds only
     },
     onAddressManagement: () => showMyQRModal(settings, () => refreshData()),
     onSettings: () =>
@@ -174,7 +175,7 @@ function launchMain(root: HTMLElement, sessionKey: string) {
   infoBanner.querySelector('#btn-banner-test-call')?.addEventListener('click', () => {
     callManager.simulateIncomingCall(contacts[0]);
   });
-  appContainer.appendChild(infoBanner);
+  if (IS_DEV) appContainer.appendChild(infoBanner);   // test banner: development builds only
 
   // Tab Navigation Bar
   const tabNav = document.createElement('div');
@@ -297,7 +298,7 @@ function launchMain(root: HTMLElement, sessionKey: string) {
 }
 
 // Toast notification helper
-function showToast(message: string): void {
+function showToast(message: string, durationMs = 2600): void {
   const existing = document.getElementById('meshenger-toast');
   if (existing) existing.remove();
 
@@ -327,7 +328,16 @@ function showToast(message: string): void {
     <span>${message}</span>
   `;
   document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 2600);
+  setTimeout(() => toast.remove(), durationMs);
 }
 
-document.addEventListener('DOMContentLoaded', initApp);
+document.addEventListener('DOMContentLoaded', () => {
+  // The identity key is decrypted from the vault before anything reads settings.
+  void storage.unlock().then(() => {
+    initApp();
+    // If the key vault was wiped, a new identity was created. Say so, loudly.
+    if (storage.consumeIdentityResetNotice()) {
+      showToast('Warning: your saved identity key was lost, so a NEW identity was created. Contacts using your old address will not reach you. Share your new QR code.', 15000);
+    }
+  });
+});
