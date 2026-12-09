@@ -44,6 +44,11 @@ class CallManager {
   private pendingOfferSdp: string | null = null;
   private isSimulated = false;
 
+  // ── no-answer timeout (outgoing calls) ─────────────────────────────────
+  /** 60 s timer armed in startCall; cleared on answer (connected) and on any teardown. */
+  private noAnswerTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly NO_ANSWER_TIMEOUT_MS = 60_000;
+
   // ── listeners ──────────────────────────────────────────────────────────
   private stateListeners: Set<CallStateListener> = new Set();
   private statsListeners: Set<StatsListener> = new Set();
@@ -253,6 +258,7 @@ class CallManager {
         this.remoteStream = stream;
         this.notifyMedia();
         if (this.currentState !== 'connected') {
+          this._clearNoAnswerTimer();          // answered: no longer "no answer"
           this.currentState = 'connected';
           this.callStartTime = Date.now();
           this.notifyState();
@@ -344,6 +350,26 @@ class CallManager {
       : (this.isIncoming ? 'incoming_missed' : 'outgoing_missed'));
   }
 
+  // ── no-answer timeout ──────────────────────────────────────────────────
+
+  private _armNoAnswerTimer(callId: string | null): void {
+    this._clearNoAnswerTimer();
+    this.noAnswerTimer = setTimeout(() => {
+      this.noAnswerTimer = null;
+      if (callId === null || this.activeCallId !== callId) return;   // stale timer from another call
+      if (this.currentState === 'calling' || this.currentState === 'ringing') {
+        this.endCall('outgoing_missed');
+      }
+    }, this.NO_ANSWER_TIMEOUT_MS);
+  }
+
+  private _clearNoAnswerTimer(): void {
+    if (this.noAnswerTimer !== null) {
+      clearTimeout(this.noAnswerTimer);
+      this.noAnswerTimer = null;
+    }
+  }
+
   // ── public call actions ────────────────────────────────────────────────
 
   /** Start an outgoing call to a contact via Nostr + WebRTC. */
@@ -398,12 +424,10 @@ class CallManager {
       this.currentState = 'ringing';
       this.notifyState();
 
-      // Auto-hangup if no answer within 60 s
-      setTimeout(() => {
-        if (this.currentState === 'calling' || this.currentState === 'ringing') {
-          this.endCall('outgoing_missed');
-        }
-      }, 60_000);
+      // Auto-hangup if no answer within 60 s. The handle is kept so the timer
+      // can be cancelled on answer or teardown, and the callback only acts if
+      // the call it was created for is still the active call.
+      this._armNoAnswerTimer(this.activeCallId);
     } catch (err) {
       console.error('[CallManager] startCall error:', err);
       this.endCall('outgoing_error');
@@ -476,6 +500,7 @@ class CallManager {
     const incoming = this.isIncoming;
     const wasConnected = this.currentState === 'connected';
 
+    this._clearNoAnswerTimer();
     if (this.statsInterval) { clearInterval(this.statsInterval); this.statsInterval = null; }
     this._closePeerConnection();
     this._stopStream(this.localStream); this.localStream = null;
